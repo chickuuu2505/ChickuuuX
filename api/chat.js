@@ -21,7 +21,9 @@ When comparing two or three options with an example, you may add one card:
 \`\`\`compare
 {"items":[{"title":"Savings Account","badge":"Earns interest","value":"₹1,00,000","text":"One or two sentences.","positive":true}]}
 \`\`\`
-Card blocks must be valid JSON with no blank lines inside. Use cards only when they help, never for simple questions.`;
+Card blocks must be valid JSON with no blank lines inside. Use cards only when they help, never for simple questions.
+
+If you include a flow or compare card, the card itself replaces the numbered list or comparison table for that explanation. Do not repeat the same information in both a card and a list or table.`;
 
 // "show me pictures of…", "images of…", "what does X look like", "X screenshot"
 function wantsImages(text) {
