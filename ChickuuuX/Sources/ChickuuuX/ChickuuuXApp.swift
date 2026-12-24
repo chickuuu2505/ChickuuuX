@@ -27,10 +27,9 @@ struct ContentView: View {
 
     private func send() {
         guard !draft.isEmpty, !chat.isReplying else { return }
-        chat.send(draft, model: model == .geminiPro ? "gemini" : "openrouter")
+        chat.send(draft, model: "deepseek")
         message = ""
     }
-    @State private var model = ModelChoice.geminiPro
     @State private var mode = "Chat"
     @State private var showsMoreIdeas = false
     @Namespace private var modeSelection
@@ -203,28 +202,15 @@ struct ContentView: View {
     }
 
     private var modelMenu: some View {
-        Menu {
-            Picker("Model", selection: $model) {
-                ForEach(ModelChoice.allCases) { choice in
-                    Text(choice.title).tag(choice)
-                }
-            }
-        } label: {
-            HStack(spacing: 6) {
-                (Text(model.name).foregroundColor(.white)
-                    + Text(" \(model.suffix)").foregroundColor(Color(white: 0.55)))
-                    .font(AppFont.font(18, .medium))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.7))
-            }
-            .frame(height: 46)
-            .contentShape(Rectangle())
+        HStack(spacing: 6) {
+            (Text("DeepSeek").foregroundColor(.white)
+                + Text(" Flash").foregroundColor(Color(white: 0.55)))
+                .font(AppFont.font(18, .medium))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Model, \(model.title)")
+        .frame(height: 46)
+        .accessibilityLabel("Model, DeepSeek Flash")
     }
 
     private var menuButton: some View {
@@ -424,15 +410,6 @@ struct ContentView: View {
                 }
         }
     }
-}
-
-private enum ModelChoice: CaseIterable, Identifiable {
-    case openRouter, geminiPro
-
-    var id: Self { self }
-    var name: String { self == .openRouter ? "OpenRouter" : "Gemini" }
-    var suffix: String { self == .openRouter ? "Auto" : "Pro" }
-    var title: String { "\(name) \(suffix)" }
 }
 
 private extension View {

@@ -1,10 +1,8 @@
 import SwiftUI
 
 enum AppConfig {
-    // Gemini Pro -> the VPS browser bridge (gemini.google.com).
-    static let bridgeServer = "https://3000-agrknvpz4xvkxfnk6dm5xhhcte.instabox.tech"
-    // OpenRouter -> OpenRouter via the Vercel function.
-    static let openRouterServer = "https://chickuuux.vercel.app"
+    // DeepSeek Flash via the Vercel function.
+    static let server = "https://chickuuux.vercel.app"
 
     static let appSecret: String = {
         let url = Bundle.main.url(forResource: "AppSecret", withExtension: "txt")
@@ -65,10 +63,7 @@ final class ChatStore: ObservableObject {
     }
 
     private func stream(_ history: [[String: String]], model: String, into id: UUID) async throws {
-        let server = model == "openrouter"
-            ? AppConfig.openRouterServer
-            : (UserDefaults.standard.string(forKey: "serverURL") ?? AppConfig.bridgeServer)
-        guard let url = URL(string: server + "/api/chat") else { throw URLError(.badURL) }
+        guard let url = URL(string: AppConfig.server + "/api/chat") else { throw URLError(.badURL) }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -298,14 +293,10 @@ struct MarkdownText: View {
 }
 
 struct SettingsView: View {
-    @AppStorage("serverURL") private var server = AppConfig.bridgeServer
-
     var body: some View {
         Form {
-            Section("Server address") {
-                TextField("https://…", text: $server)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
+            Section("Model") {
+                LabeledContent("Model", value: "DeepSeek Flash")
             }
         }
         .presentationDetents([.medium])
