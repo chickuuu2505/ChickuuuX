@@ -2,6 +2,71 @@ export const config = { maxDuration: 60 };
 
 const DEEPSEEK_MODEL = process.env.DEEPSEEK_MODEL || "deepseek-flash";
 const RETRYABLE = new Set([429, 500, 502, 503, 504]);
+const MAX_IMAGES = 6;
+
+// "show me pictures of…", "images of…", "what does X look like", "X screenshot"
+function wantsImages(text) {
+  return /\b(show|send|give|find|get|see|search|look\s+up|pull)\b.{0,40}\b(image|images|picture|pictures|photo|photos|pic|pics|screenshot|screenshots|wallpaper|wallpapers)\b|\b(image|images|picture|pictures|photo|photos|pics|screenshots?|wallpapers?)\s+(of|for)\b|\bwhat\s+does\b.{0,50}\blook\s+like\b|\bwhat\s+do\b.{0,30}\blook\s+like\b|\b\w[\w\s-]{1,40}\b(screenshot|screenshots|wallpaper|wallpapers|ui|interface)\b/i.test(
+    text
+  );
+}
+
+// Turn the user's request into a short, searchable image query.
+function imageQuery(text) {
+  let q = text
+    .replace(/^(hey|hi|hello|ok|okay)[,\s]+/i, "")
+    .replace(/^(can you |could you |please |plz )?(show|send|give|find|get|fetch|show me|find me|give me|show us|let me see|search for)\s+(me\s+)?(some\s+|a\s+|an\s+)?/i, "")
+    .replace(/\b(images?|pictures?|photos?|pics?|screenshots?|wallpapers?)\s+(of|for|about)\b/i, "")
+    .replace(/\b(below|here|above|for me|please|pls)\b/gi, "")
+    .replace(/\b(can you|could you|show me|find me|give me|let me see|i want to see|i wanna see)\b/gi, "")
+    .replace(/\bwhat\s+(does|do)\b/i, "")
+    .replace(/\blook(s)?\s+like\??/i, "")
+    .replace(/[?!.]+$/g, "")
+    .replace(/\s+/g, " ")
+    .replace(/^(the|a|an)\s+/i, "")
+    .trim();
+  return q || text.trim();
+}
+
+// Bing Images — returns [{url, thumb, title, page}] or [].
+async function searchImages(query) {
+  const url = `https://www.bing.com/images/search?q=${encodeURIComponent(query)}&form=HDRSC2&first=1&cw=1177&ch=658`;
+  const res = await fetch(url, {
+    headers: {
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      "Accept-Language": "en-US,en;q=0.9",
+    },
+    signal: AbortSignal.timeout(7000),
+  });
+  if (!res.ok) throw new Error(`bing ${res.status}`);
+  const html = await res.text();
+  const out = [];
+  const seen = new Set();
+  const re = /class="iusc"[^>]*?m="([^"]+)"/g;
+  let m;
+  while ((m = re.exec(html)) && out.length < MAX_IMAGES) {
+    try {
+      const j = JSON.parse(m[1].replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/&#39;|&#x27;/g, "'"));
+      const image = (j.murl || "").replace(/&amp;/g, "&");
+      if (!image || !/^https?:\/\//.test(image) || seen.has(image)) continue;
+      seen.add(image);
+      out.push({
+        url: image,
+        thumb: (j.turl || "").replace(/&amp;/g, "&"),
+        title: j.t || "",
+        page: j.purl || "",
+      });
+    } catch {
+      // skip malformed entry
+    }
+  }
+  return out;
+}
+
+function emit(res, obj) {
+  res.write(JSON.stringify(obj) + "\n");
+}
 
 export default async function handler(req, res) {
   const secret = process.env.APP_SECRET;
@@ -12,6 +77,14 @@ export default async function handler(req, res) {
   if (!Array.isArray(messages) || !messages.length) {
     return res.status(400).json({ error: "No messages." });
   }
+
+  const lastUser = [...messages].reverse().find((m) => m.role === "user");
+  const lastText = String(lastUser?.text ?? "");
+
+  // Kick off image search in parallel with the model's own reply.
+  const imagePromise = wantsImages(lastText)
+    ? searchImages(imageQuery(lastText)).catch(() => [])
+    : Promise.resolve([]);
 
   let upstream;
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -55,11 +128,17 @@ export default async function handler(req, res) {
       try {
         const data = JSON.parse(line.slice(5));
         const text = data.choices?.[0]?.delta?.content;
-        if (text) res.write(JSON.stringify({ t: text }) + "\n");
+        if (text) emit(res, { t: text });
       } catch {
         // "[DONE]" and keep-alive lines are not JSON.
       }
     }
+  }
+
+  // Add relevant web images, if any were found.
+  const images = await imagePromise;
+  for (const img of images) {
+    emit(res, { i: img.url, thumb: img.thumb, title: img.title, page: img.page });
   }
   res.end();
 }

@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 enum AppConfig {
     // DeepSeek Flash via the Vercel function.
@@ -12,11 +15,20 @@ enum AppConfig {
     }()
 }
 
+struct WebImage: Identifiable, Equatable {
+    let id = UUID()
+    let url: String
+    let thumb: String
+    let title: String
+    let page: String
+}
+
 struct ChatMessage: Identifiable, Equatable {
     let id = UUID()
     let isUser: Bool
     var text: String
     var failed = false
+    var images: [WebImage] = []
 }
 
 @MainActor
@@ -77,17 +89,27 @@ final class ChatStore: ObservableObject {
                 status == 401 ? "Couldn't connect. Please try again." : "Server error \(status)."])
         }
         struct Piece: Decodable { let t: String }
+        struct ImagePiece: Decodable {
+            let i: String
+            let thumb: String?
+            let title: String?
+            let page: String?
+        }
         // Show whole paragraphs, each fading in, rather than a typing effect.
         var pending = ""
         func show(_ part: Substring) {
             withAnimation(.easeIn(duration: 0.5)) { update(id) { $0.text += part } }
         }
         for try await line in bytes.lines {
-            guard let piece = try? JSONDecoder().decode(Piece.self, from: Data(line.utf8)) else { continue }
-            pending += piece.t
-            if let gap = pending.range(of: "\n\n", options: .backwards) {
-                show(pending[..<gap.upperBound])
-                pending.removeSubrange(..<gap.upperBound)
+            let data = Data(line.utf8)
+            if let piece = try? JSONDecoder().decode(Piece.self, from: data) {
+                pending += piece.t
+                if let gap = pending.range(of: "\n\n", options: .backwards) {
+                    show(pending[..<gap.upperBound])
+                    pending.removeSubrange(..<gap.upperBound)
+                }
+            } else if let image = try? JSONDecoder().decode(ImagePiece.self, from: data) {
+                update(id) { $0.images.append(WebImage(url: image.i, thumb: image.thumb ?? image.i, title: image.title ?? "", page: image.page ?? "")) }
             }
         }
         try Task.checkCancellation()
@@ -129,7 +151,7 @@ struct ChatView: View {
                 .background(Color(red: 0.09, green: 0.15, blue: 0.39), in: RoundedRectangle(cornerRadius: 20))
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.leading, 48)
-        } else if message.text.isEmpty {
+        } else if message.text.isEmpty && message.images.isEmpty {
             HStack(spacing: 6) {
                 ForEach(0..<3, id: \.self) { index in
                     Circle()
@@ -141,11 +163,85 @@ struct ChatView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            MarkdownText(message.text)
-                .foregroundStyle(message.failed ? Color.red : .white)
-                .textSelection(.enabled)
-                .transition(.opacity)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 12) {
+                if !message.text.isEmpty {
+                    MarkdownText(message.text)
+                        .foregroundStyle(message.failed ? Color.red : .white)
+                        .textSelection(.enabled)
+                        .transition(.opacity)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if !message.images.isEmpty {
+                    ImageResults(images: message.images)
+                        .transition(.opacity)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// A grid of web images returned alongside an assistant reply.
+struct ImageResults: View {
+    let images: [WebImage]
+
+    private let columns = [
+        GridItem(.flexible(), spacing: 8),
+        GridItem(.flexible(), spacing: 8),
+    ]
+
+    var body: some View {
+        LazyVGrid(columns: columns, spacing: 8) {
+            ForEach(images) { image in
+                WebImageCell(image: image)
+            }
+        }
+    }
+}
+
+struct WebImageCell: View {
+    let image: WebImage
+
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            AsyncImage(url: URL(string: image.thumb)) { phase in
+                switch phase {
+                case .success(let loaded):
+                    loaded.resizable().scaledToFill()
+                case .failure:
+                    Color.white.opacity(0.08)
+                        .overlay { Image(systemName: "photo").foregroundStyle(.white.opacity(0.4)) }
+                default:
+                    Color.white.opacity(0.06)
+                        .overlay { ProgressView().tint(.white.opacity(0.6)) }
+                }
+            }
+            .frame(height: 132)
+            .frame(maxWidth: .infinity)
+            .clipped()
+
+            if !image.title.isEmpty {
+                LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .center, endPoint: .bottom)
+                    .frame(height: 52)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                Text(image.title)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 6)
+            }
+        }
+        .frame(height: 132)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14).strokeBorder(.white.opacity(0.12), lineWidth: 1)
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 14))
+        .onTapGesture {
+            if let url = URL(string: image.page.isEmpty ? image.url : image.page) {
+                UIApplication.shared.open(url)
+            }
         }
     }
 }
