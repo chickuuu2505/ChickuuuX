@@ -5,7 +5,7 @@ const GEMINI_FALLBACKS = (process.env.GEMINI_FALLBACKS || "gemini-3.5-flash-lite
   .split(",")
   .map((model) => model.trim())
   .filter(Boolean);
-const NEMOTRON_MODEL = "nvidia/nemotron-3.5-super-vl:free";
+const OPENROUTER_MODEL = process.env.OPENROUTER_MODEL || "openrouter/auto";
 const RETRYABLE = new Set([429, 500, 502, 503, 504]);
 
 async function fetchWithHeaderTimeout(url, init, ms = 10000) {
@@ -76,7 +76,7 @@ export default async function handler(req, res) {
         method: "POST",
         headers: { Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`, "Content-Type": "application/json" },
         body: JSON.stringify({
-          model: NEMOTRON_MODEL,
+          model: OPENROUTER_MODEL,
           stream: true,
           messages: messages.map((m) => ({ role: m.role, content: m.text })),
         }),

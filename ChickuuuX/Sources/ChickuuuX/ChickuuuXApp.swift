@@ -27,7 +27,7 @@ struct ContentView: View {
 
     private func send() {
         guard !draft.isEmpty, !chat.isReplying else { return }
-        chat.send(draft, model: model == .geminiPro ? "gemini" : "nemotron")
+        chat.send(draft, model: model == .geminiPro ? "gemini" : "openrouter")
         message = ""
     }
     @State private var model = ModelChoice.geminiPro
@@ -409,11 +409,11 @@ struct ContentView: View {
 }
 
 private enum ModelChoice: CaseIterable, Identifiable {
-    case nemotron, geminiPro
+    case openRouter, geminiPro
 
     var id: Self { self }
-    var name: String { self == .nemotron ? "Nemotron 3.5" : "Gemini" }
-    var suffix: String { self == .nemotron ? "Super" : "Pro" }
+    var name: String { self == .openRouter ? "OpenRouter" : "Gemini" }
+    var suffix: String { self == .openRouter ? "Auto" : "Pro" }
     var title: String { "\(name) \(suffix)" }
 }
 
