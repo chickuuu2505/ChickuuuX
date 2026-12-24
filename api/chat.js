@@ -1,3 +1,5 @@
+import { feedbackHint, readFeedback } from "./_learn.js";
+
 export const config = { maxDuration: 60 };
 
 const DEEPSEEK_MODEL = process.env.DEEPSEEK_MODEL || "deepseek-flash";
@@ -87,10 +89,12 @@ export default async function handler(req, res) {
   const lastUser = [...messages].reverse().find((m) => m.role === "user");
   const lastText = String(lastUser?.text ?? "");
 
-  // Kick off image search in parallel with the model's own reply.
+  // Kick off image search and the feedback-style lookup in parallel with the
+  // model's own reply.
   const imagePromise = wantsImages(lastText)
     ? searchImages(imageQuery(lastText)).catch(() => [])
     : Promise.resolve([]);
+  const hint = await feedbackHint(await readFeedback());
 
   let upstream;
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -111,7 +115,7 @@ export default async function handler(req, res) {
           { type: "deepseek_read_url" },
         ],
         messages: [
-          { role: "system", content: SYSTEM_PROMPT },
+          { role: "system", content: hint ? `${SYSTEM_PROMPT}\n\n${hint}` : SYSTEM_PROMPT },
           ...messages.map((m) => ({ role: m.role, content: m.text })),
         ],
       }),

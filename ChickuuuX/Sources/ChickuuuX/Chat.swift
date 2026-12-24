@@ -23,12 +23,19 @@ struct WebImage: Identifiable, Equatable {
     let page: String
 }
 
+// The user's 👍 / 👎 on an assistant answer.
+enum FeedbackVote: String {
+    case like
+    case dislike
+}
+
 struct ChatMessage: Identifiable, Equatable {
     let id = UUID()
     let isUser: Bool
     var text: String
     var failed = false
     var images: [WebImage] = []
+    var vote: FeedbackVote?
 }
 
 @MainActor
@@ -67,6 +74,47 @@ final class ChatStore: ObservableObject {
     func clear() {
         stop()
         withAnimation { messages = [] }
+    }
+
+    /// Records 👍 / 👎 on an answer so future replies learn the user's taste.
+    func vote(_ vote: FeedbackVote, on id: UUID) {
+        guard let index = messages.firstIndex(where: { $0.id == id }) else { return }
+        let message = messages[index]
+        guard message.isUser == false, !message.failed else { return }
+        // Tapping the same vote again clears it.
+        if message.vote == vote {
+            withAnimation { messages[index].vote = nil }
+            return
+        }
+        let previous = message.vote
+        let question = messages[..<index].last(where: { $0.isUser })?.text ?? ""
+        withAnimation { messages[index].vote = vote }
+        Task {
+            do {
+                try await sendFeedback(vote: vote, question: question, answer: message.text)
+            } catch {
+                // Roll back the visible vote if it could not be saved.
+                if let current = messages.firstIndex(where: { $0.id == id }), messages[current].vote == vote {
+                    withAnimation { messages[current].vote = previous }
+                }
+            }
+        }
+    }
+
+    private func sendFeedback(vote: FeedbackVote, question: String, answer: String) async throws {
+        guard let url = URL(string: AppConfig.server + "/api/feedback") else { throw URLError(.badURL) }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(AppConfig.appSecret, forHTTPHeaderField: "x-app-secret")
+        request.httpBody = try JSONSerialization.data(withJSONObject: [
+            "vote": vote.rawValue,
+            "question": question,
+            "answer": answer,
+        ])
+        let (_, response) = try await URLSession.shared.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else { throw URLError(.badServerResponse) }
     }
 
     private func update(_ id: UUID, _ change: (inout ChatMessage) -> Void) {
@@ -175,6 +223,9 @@ struct ChatView: View {
                     ImageResults(images: message.images)
                         .transition(.opacity)
                 }
+                if !message.failed && !message.text.isEmpty {
+                    actionRow(message)
+                }
                 if !message.failed {
                     Text("ChickuuuX is AI and can make mistakes.")
                         .font(AppFont.font(12))
@@ -185,6 +236,39 @@ struct ChatView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    /// Copy / 👍 / 👎 under an assistant answer.
+    private func actionRow(_ message: ChatMessage) -> some View {
+        HStack(spacing: 22) {
+            Button {
+                UIPasteboard.general.string = message.text
+            } label: {
+                Image(systemName: "doc.on.doc")
+            }
+            .accessibilityLabel("Copy")
+
+            Button {
+                chat.vote(.like, on: message.id)
+            } label: {
+                Image(systemName: message.vote == .like ? "hand.thumbsup.fill" : "hand.thumbsup")
+                    .foregroundStyle(message.vote == .like ? Color(red: 0.45, green: 0.75, blue: 1) : .white)
+            }
+            .accessibilityLabel("Like")
+
+            Button {
+                chat.vote(.dislike, on: message.id)
+            } label: {
+                Image(systemName: message.vote == .dislike ? "hand.thumbsdown.fill" : "hand.thumbsdown")
+                    .foregroundStyle(message.vote == .dislike ? Color(red: 1, green: 0.45, blue: 0.45) : .white)
+            }
+            .accessibilityLabel("Dislike")
+        }
+        .font(.system(size: 18))
+        .buttonStyle(.plain)
+        .foregroundStyle(.white.opacity(0.78))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 2)
     }
 }
 
