@@ -240,11 +240,14 @@ struct ChatView: View {
 
     /// Copy / 👍 / 👎 under an assistant answer.
     private func actionRow(_ message: ChatMessage) -> some View {
-        HStack(spacing: 22) {
+        HStack(spacing: 2) {
             Button {
                 UIPasteboard.general.string = message.text
             } label: {
                 Image(systemName: "doc.on.doc")
+                    .font(.system(size: 17))
+                    .frame(width: 44, height: 40)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel("Copy")
 
@@ -252,7 +255,9 @@ struct ChatView: View {
                 chat.vote(.like, on: message.id)
             } label: {
                 Image(systemName: message.vote == .like ? "hand.thumbsup.fill" : "hand.thumbsup")
-                    .foregroundStyle(message.vote == .like ? Color(red: 0.45, green: 0.75, blue: 1) : .white)
+                    .font(.system(size: 17))
+                    .frame(width: 44, height: 40)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel("Like")
 
@@ -260,14 +265,17 @@ struct ChatView: View {
                 chat.vote(.dislike, on: message.id)
             } label: {
                 Image(systemName: message.vote == .dislike ? "hand.thumbsdown.fill" : "hand.thumbsdown")
-                    .foregroundStyle(message.vote == .dislike ? Color(red: 1, green: 0.45, blue: 0.45) : .white)
+                    .font(.system(size: 17))
+                    .frame(width: 44, height: 40)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel("Dislike")
         }
-        .font(.system(size: 18))
         .buttonStyle(.plain)
         .foregroundStyle(.white.opacity(0.78))
+        .symbolRenderingMode(.monochrome)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, -8)
         .padding(.top, 2)
     }
 }
@@ -347,6 +355,7 @@ struct MarkdownText: View {
     private enum Block {
         case heading(Int, String)
         case item(marker: String, depth: Int, text: String)
+        case steps([Step])
         case quote(String)
         case code(String)
         case table([[String]])
@@ -354,11 +363,18 @@ struct MarkdownText: View {
         case paragraph(String)
     }
 
+    struct Step: Identifiable {
+        let id = UUID()
+        let marker: String
+        let title: String?
+        let body: String
+        let subItems: [String]
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 view(for: block)
-                    .fixedSize(horizontal: false, vertical: true)
                     .transition(.opacity)
             }
         }
@@ -373,10 +389,15 @@ struct MarkdownText: View {
                 .padding(.top, 6)
         case let .item(marker, depth, value):
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(marker).frame(minWidth: 18, alignment: .trailing)
+                Text(marker)
+                    .fontWeight(.medium)
+                    .frame(minWidth: 18, alignment: .trailing)
+                    .foregroundStyle(.white.opacity(0.85))
                 inline(value)
             }
             .padding(.leading, CGFloat(depth) * 20)
+        case let .steps(items):
+            StepsCard(steps: items)
         case let .quote(value):
             inline(value)
                 .opacity(0.8)
@@ -414,6 +435,10 @@ struct MarkdownText: View {
 
     /// Bold, italic, inline code and links.
     private func inline(_ value: String) -> Text {
+        inlineValue(value)
+    }
+
+    private func inlineValue(_ value: String) -> Text {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         guard let attributed = try? AttributedString(markdown: value, options: options) else { return Text(value) }
         return Text(attributed)
@@ -423,16 +448,35 @@ struct MarkdownText: View {
         var result: [Block] = []
         var code: [String]?
         var table: [[String]] = []
+        var steps: [Step] = []
 
         func flushTable() {
             if !table.isEmpty { result.append(.table(table)); table = [] }
         }
+        func flushSteps() {
+            if !steps.isEmpty { result.append(.steps(steps)); steps = [] }
+        }
+
+        // Turn "**Title** body" or "**Title**" into separate title/body parts.
+        func splitTitle(_ value: String) -> (String?, String) {
+            let pattern = #"^\*\*([^*]+)\*\*"#
+            guard let range = value.range(of: pattern, options: .regularExpression) else {
+                return (nil, value)
+            }
+            let matched = String(value[range])
+            let title = matched.replacingOccurrences(of: "**", with: "")
+                .trimmingCharacters(in: .whitespaces)
+            let rest = value[range.upperBound...].trimmingCharacters(in: .whitespaces)
+            return (title, rest)
+        }
 
         for line in text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n") {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
+            let indent = line.prefix { $0 == " " || $0 == "\t" }.count
+            let depth = min(indent / 2, 3)
 
             if trimmed.hasPrefix("```") {
-                flushTable()
+                flushTable(); flushSteps()
                 if let open = code {
                     result.append(.code(open.joined(separator: "\n")))
                     code = nil
@@ -444,6 +488,7 @@ struct MarkdownText: View {
             if code != nil { code?.append(line); continue }
 
             if trimmed.hasPrefix("|") {
+                flushSteps()
                 let cells = trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "|"))
                     .components(separatedBy: "|")
                     .map { $0.trimmingCharacters(in: .whitespaces) }
@@ -453,18 +498,49 @@ struct MarkdownText: View {
             }
             flushTable()
 
-            let depth = min(line.prefix { $0 == " " || $0 == "\t" }.count / 2, 3)
+            if trimmed.isEmpty {
+                // Blank lines inside a steps group are ignored; the group is
+                // flushed when a non-step line arrives.
+                continue
+            }
 
-            if trimmed.isEmpty { continue }
-            if trimmed == "---" || trimmed == "***" {
+            if let mark = trimmed.range(of: #"^\d+[.)]\s+"#, options: .regularExpression) {
+                let number = trimmed[mark].trimmingCharacters(in: .whitespaces)
+                let value = String(trimmed[mark.upperBound...])
+                let (title, body) = splitTitle(value)
+                steps.append(Step(marker: number, title: title, body: body, subItems: []))
+            } else if trimmed.isEmpty {
+                continue
+            } else if !steps.isEmpty {
+                // Inside a numbered step: indented bullets belong to it.
+                if let mark = trimmed.range(of: #"^[-*+•◦]\s+"#, options: .regularExpression) {
+                    let sub = String(trimmed[mark.upperBound...])
+                    let last = steps[steps.count - 1]
+                    steps[steps.count - 1] = Step(
+                        marker: last.marker,
+                        title: last.title,
+                        body: last.body,
+                        subItems: last.subItems + [sub]
+                    )
+                } else if trimmed == "---" || trimmed == "***" {
+                    flushSteps(); result.append(.rule)
+                } else {
+                    // Continuation line of the step's body.
+                    let last = steps[steps.count - 1]
+                    let prefix = last.body.isEmpty || last.title == nil ? "" : " "
+                    steps[steps.count - 1] = Step(
+                        marker: last.marker,
+                        title: last.title,
+                        body: last.body + prefix + trimmed,
+                        subItems: last.subItems
+                    )
+                }
+            } else if trimmed == "---" || trimmed == "***" {
                 result.append(.rule)
             } else if let mark = trimmed.range(of: #"^#{1,6}\s+"#, options: .regularExpression) {
                 result.append(.heading(trimmed.prefix { $0 == "#" }.count, String(trimmed[mark.upperBound...])))
             } else if let mark = trimmed.range(of: #"^[-*+•◦]\s+"#, options: .regularExpression) {
                 result.append(.item(marker: "•", depth: depth, text: String(trimmed[mark.upperBound...])))
-            } else if let mark = trimmed.range(of: #"^\d+[.)]\s+"#, options: .regularExpression) {
-                let number = trimmed[mark].trimmingCharacters(in: .whitespaces)
-                result.append(.item(marker: number, depth: depth, text: String(trimmed[mark.upperBound...])))
             } else if trimmed.hasPrefix(">") {
                 result.append(.quote(String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces)))
             } else {
@@ -472,6 +548,7 @@ struct MarkdownText: View {
             }
         }
 
+        flushSteps()
         flushTable()
         // A code block that is still streaming in.
         if let open = code { result.append(.code(open.joined(separator: "\n"))) }
