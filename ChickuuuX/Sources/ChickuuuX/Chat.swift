@@ -1,7 +1,10 @@
 import SwiftUI
 
 enum AppConfig {
-    static let defaultServer = "https://3000-agrknvpz4xvkxfnk6dm5xhhcte.instabox.tech"
+    // Gemini Pro -> the VPS browser bridge (gemini.google.com).
+    static let bridgeServer = "https://3000-agrknvpz4xvkxfnk6dm5xhhcte.instabox.tech"
+    // Nemotron -> OpenRouter via the Vercel function.
+    static let nemotronServer = "https://chickuuux.vercel.app"
 
     static let appSecret: String = {
         let url = Bundle.main.url(forResource: "AppSecret", withExtension: "txt")
@@ -62,7 +65,9 @@ final class ChatStore: ObservableObject {
     }
 
     private func stream(_ history: [[String: String]], model: String, into id: UUID) async throws {
-        let server = UserDefaults.standard.string(forKey: "serverURL") ?? AppConfig.defaultServer
+        let server = model == "nemotron"
+            ? AppConfig.nemotronServer
+            : (UserDefaults.standard.string(forKey: "serverURL") ?? AppConfig.bridgeServer)
         guard let url = URL(string: server + "/api/chat") else { throw URLError(.badURL) }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -137,7 +142,7 @@ struct ChatView: View {
 }
 
 struct SettingsView: View {
-    @AppStorage("serverURL") private var server = AppConfig.defaultServer
+    @AppStorage("serverURL") private var server = AppConfig.bridgeServer
 
     var body: some View {
         Form {
