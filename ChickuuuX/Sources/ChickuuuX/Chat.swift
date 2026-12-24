@@ -371,12 +371,35 @@ struct MarkdownText: View {
         let subItems: [String]
     }
 
+    private func isIntro(_ block: Block) -> Bool {
+        if case let .paragraph(value) = block {
+            return value.count <= 70 && !value.hasSuffix(".")
+        }
+        return false
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+        let items = blocks
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(items.enumerated()), id: \.offset) { index, block in
                 view(for: block)
+                    .padding(.top, topSpacing(before: index, in: items))
                     .transition(.opacity)
             }
+        }
+    }
+
+    /// Tighter spacing so a list/steps block sits snugly between the paragraph
+    /// above and the paragraph below, while standalone blocks keep their air.
+    private func topSpacing(before index: Int, in items: [Block]) -> CGFloat {
+        guard index > 0 else { return 0 }
+        switch (items[index - 1], items[index]) {
+        case (.paragraph, .steps), (.paragraph, .item),
+             (.steps, .paragraph), (.item, .paragraph),
+             (.steps, .item), (.item, .steps):
+            return 8
+        default:
+            return isIntro(items[index - 1]) || isIntro(items[index]) ? 8 : 14
         }
     }
 
