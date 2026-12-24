@@ -6,8 +6,8 @@ const MAX_IMAGES = 6;
 
 // Prepended to every DeepSeek request as the system prompt.
 const SYSTEM_PROMPT =
-  "You are ChickuuuX AI. Answer accurately and concisely with minimal tokens. " +
-  "Use clean, scannable formatting (tables, lists, or **bold labels**)—no walls of text or fluff.";
+  "You are ChickuuuX AI. Answer accurately and concisely using minimal tokens. " +
+  "Format cleanly so it looks great and is easy to read—no walls of text or fluff.";
 
 // "show me pictures of…", "images of…", "what does X look like", "X screenshot"
 function wantsImages(text) {
