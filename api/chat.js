@@ -10,15 +10,6 @@ const SYSTEM_PROMPT =
   "Match depth to the question: stay brief when simple, and include clear explanations or examples when needed. " +
   "Cut filler, not substance.";
 
-// Appended to the prompt so the model always ends with tappable follow-up
-// questions. The block is stripped from the streamed reply and sent as `f`.
-const FOLLOWUP_PROMPT =
-  '\n\nAfter your answer, add a line containing exactly "<<<FOLLOWUPS>>>" then 3 short follow-up questions the user might ask ' +
-  "(each a single line, no numbering, no bullets, no quotes). Ask them from the user's perspective.";
-
-const FOLLOWUP_MARKER = "<<<FOLLOWUPS>>>";
-const MAX_FOLLOWUPS = 4;
-
 // "show me pictures of…", "images of…", "what does X look like", "X screenshot"
 function wantsImages(text) {
   return /\b(show|send|give|find|get|see|search|look\s+up|pull)\b.{0,40}\b(image|images|picture|pictures|photo|photos|pic|pics|screenshot|screenshots|wallpaper|wallpapers)\b|\b(image|images|picture|pictures|photo|photos|pics|screenshots?|wallpapers?)\s+(of|for)\b|\bwhat\s+does\b.{0,50}\blook\s+like\b|\bwhat\s+do\b.{0,30}\blook\s+like\b|\b\w[\w\s-]{1,40}\b(screenshot|screenshots|wallpaper|wallpapers|ui|interface)\b/i.test(
@@ -120,7 +111,7 @@ export default async function handler(req, res) {
           { type: "deepseek_read_url" },
         ],
         messages: [
-          { role: "system", content: SYSTEM_PROMPT + FOLLOWUP_PROMPT },
+          { role: "system", content: SYSTEM_PROMPT },
           ...messages.map((m) => ({ role: m.role, content: m.text })),
         ],
       }),
@@ -137,24 +128,6 @@ export default async function handler(req, res) {
   res.writeHead(200, { "Content-Type": "application/x-ndjson", "Cache-Control": "no-cache" });
   const decoder = new TextDecoder();
   let buffer = "";
-
-  // Text is buffered until we know whether the model appended the follow-up
-  // block (marked by FOLLOWUP_MARKER), so the marker never reaches the app.
-  // `visible` is the part of `raw` already sent to the client; only the last
-  // FOLLOWUP_MARKER.length chars are held back (a partial marker can't leak).
-  let raw = "";
-  let visible = 0;
-  let afterMarker = false;
-
-  const flushSafe = () => {
-    if (afterMarker) return;
-    const safe = Math.max(0, raw.length - FOLLOWUP_MARKER.length);
-    if (safe > visible) {
-      emit(res, { t: raw.slice(visible, safe) });
-      visible = safe;
-    }
-  };
-
   for await (const chunk of upstream.body) {
     buffer += decoder.decode(chunk, { stream: true });
     const lines = buffer.split("\n");
@@ -164,41 +137,11 @@ export default async function handler(req, res) {
       try {
         const data = JSON.parse(line.slice(5));
         const text = data.choices?.[0]?.delta?.content;
-        if (!text) continue;
-        raw += text;
-        const at = raw.indexOf(FOLLOWUP_MARKER);
-        if (at >= 0) {
-          // Marker found: send the remaining answer text up to it and stop.
-          const end = Math.max(visible, at);
-          if (end > visible) {
-            emit(res, { t: raw.slice(visible, end) });
-            visible = end;
-          }
-          afterMarker = true;
-          continue;
-        }
-        if (!afterMarker) flushSafe();
+        if (text) emit(res, { t: text });
       } catch {
         // "[DONE]" and keep-alive lines are not JSON.
       }
     }
-  }
-
-  // Emit whatever is left when the model didn't add the follow-up block.
-  if (!afterMarker && raw.length > visible) {
-    emit(res, { t: raw.slice(visible) });
-    visible = raw.length;
-  }
-
-  // Follow-up questions, emitted as {"f": "..."} lines.
-  if (afterMarker) {
-    const rest = raw.slice(raw.indexOf(FOLLOWUP_MARKER) + FOLLOWUP_MARKER.length);
-    const questions = rest
-      .split("\n")
-      .map((l) => l.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").replace(/^["“]|["”]$/g, "").trim())
-      .filter((l) => l.length > 1 && l.length < 160)
-      .slice(0, MAX_FOLLOWUPS);
-    for (const q of questions) emit(res, { f: q });
   }
 
   // Add relevant web images, if any were found.
