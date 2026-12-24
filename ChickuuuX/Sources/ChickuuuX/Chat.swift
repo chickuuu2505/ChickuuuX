@@ -1,5 +1,16 @@
 import SwiftUI
 
+enum AppConfig {
+    static let defaultServer = "https://chickuuux.vercel.app"
+
+    static let appSecret: String = {
+        let url = Bundle.main.url(forResource: "AppSecret", withExtension: "txt")
+            ?? Bundle.main.url(forResource: "AppSecret", withExtension: "txt", subdirectory: "Resources")
+        guard let url, let value = try? String(contentsOf: url, encoding: .utf8) else { return "" }
+        return value.trimmingCharacters(in: .whitespacesAndNewlines)
+    }()
+}
+
 struct ChatMessage: Identifiable, Equatable {
     let id = UUID()
     let isUser: Bool
@@ -51,19 +62,19 @@ final class ChatStore: ObservableObject {
     }
 
     private func stream(_ history: [[String: String]], model: String, into id: UUID) async throws {
-        let server = UserDefaults.standard.string(forKey: "serverURL") ?? SettingsView.defaultServer
+        let server = UserDefaults.standard.string(forKey: "serverURL") ?? AppConfig.defaultServer
         guard let url = URL(string: server + "/api/chat") else { throw URLError(.badURL) }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(UserDefaults.standard.string(forKey: "appSecret") ?? "", forHTTPHeaderField: "x-app-secret")
+        request.setValue(AppConfig.appSecret, forHTTPHeaderField: "x-app-secret")
         request.httpBody = try JSONSerialization.data(withJSONObject: ["model": model, "messages": history])
 
         let (bytes, response) = try await URLSession.shared.bytes(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else {
             throw NSError(domain: "Chat", code: status, userInfo: [NSLocalizedDescriptionKey:
-                status == 401 ? "Tap your profile and check the app secret." : "Server error \(status)."])
+                status == 401 ? "Couldn't connect. Please try again." : "Server error \(status)."])
         }
         struct Piece: Decodable { let t: String }
         for try await line in bytes.lines {
@@ -126,9 +137,7 @@ struct ChatView: View {
 }
 
 struct SettingsView: View {
-    static let defaultServer = "https://chickuuux.vercel.app"
-    @AppStorage("serverURL") private var server = SettingsView.defaultServer
-    @AppStorage("appSecret") private var secret = ""
+    @AppStorage("serverURL") private var server = AppConfig.defaultServer
 
     var body: some View {
         Form {
@@ -136,9 +145,6 @@ struct SettingsView: View {
                 TextField("https://…", text: $server)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-            }
-            Section("App secret") {
-                SecureField("Same value as APP_SECRET in Vercel", text: $secret)
             }
         }
         .presentationDetents([.medium])

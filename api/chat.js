@@ -1,7 +1,22 @@
 export const config = { maxDuration: 60 };
 
 const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.8-flash";
+const GEMINI_FALLBACKS = (process.env.GEMINI_FALLBACKS || "gemini-3.6-flash,gemini-3.5-flash-lite")
+  .split(",")
+  .map((model) => model.trim())
+  .filter(Boolean);
 const NEMOTRON_MODEL = "nvidia/nemotron-3.5-super-vl:free";
+const RETRYABLE = new Set([429, 500, 502, 503, 504]);
+
+async function fetchWithHeaderTimeout(url, init, ms = 17000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export default async function handler(req, res) {
   const secret = process.env.APP_SECRET;
@@ -14,33 +29,61 @@ export default async function handler(req, res) {
   }
 
   const gemini = model !== "nemotron";
-  const upstream = gemini
-    ? await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:streamGenerateContent?alt=sse`,
-        {
-          method: "POST",
-          headers: { "x-goog-api-key": process.env.GEMINI_API_KEY, "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: messages.map((m) => ({
-              role: m.role === "assistant" ? "model" : "user",
-              parts: [{ text: m.text }],
-            })),
-          }),
+  let upstream;
+  if (gemini) {
+    const body = JSON.stringify({
+      contents: messages.map((m) => ({
+        role: m.role === "assistant" ? "model" : "user",
+        parts: [{ text: m.text }],
+      })),
+    });
+    const candidates = [...new Set([GEMINI_MODEL, ...GEMINI_FALLBACKS])];
+    let lastStatus = 503;
+    for (let i = 0; i < candidates.length; i++) {
+      const candidate = candidates[i];
+      try {
+        const response = await fetchWithHeaderTimeout(
+          `https://generativelanguage.googleapis.com/v1beta/models/${candidate}:streamGenerateContent?alt=sse`,
+          {
+            method: "POST",
+            headers: { "x-goog-api-key": process.env.GEMINI_API_KEY, "Content-Type": "application/json" },
+            body,
+          }
+        );
+        if (response.ok) {
+          upstream = response;
+          break;
         }
-      )
-    : await fetch("https://openrouter.ai/api/v1/chat/completions", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model: NEMOTRON_MODEL,
-          stream: true,
-          messages: messages.map((m) => ({ role: m.role, content: m.text })),
-        }),
-      });
-
-  if (!upstream.ok) {
-    console.error(upstream.status, await upstream.text());
-    return res.status(upstream.status).json({ error: `The model returned error ${upstream.status}.` });
+        lastStatus = response.status;
+        console.error(candidate, response.status, await response.text());
+        if (!RETRYABLE.has(response.status) || i === candidates.length - 1) {
+          return res.status(response.status).json({ error: `The model returned error ${response.status}.` });
+        }
+      } catch (error) {
+        lastStatus = 503;
+        console.error(candidate, "request failed", String(error));
+        if (i === candidates.length - 1) {
+          return res.status(lastStatus).json({ error: "The model is temporarily unavailable." });
+        }
+      }
+    }
+    if (!upstream) {
+      return res.status(lastStatus).json({ error: `The model returned error ${lastStatus}.` });
+    }
+  } else {
+    upstream = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: NEMOTRON_MODEL,
+        stream: true,
+        messages: messages.map((m) => ({ role: m.role, content: m.text })),
+      }),
+    });
+    if (!upstream.ok) {
+      console.error(upstream.status, await upstream.text());
+      return res.status(upstream.status).json({ error: `The model returned error ${upstream.status}.` });
+    }
   }
 
   res.writeHead(200, { "Content-Type": "application/x-ndjson", "Cache-Control": "no-cache" });

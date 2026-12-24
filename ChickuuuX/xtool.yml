@@ -7,3 +7,4 @@ resources:
   - Resources/GoogleSansFlex_24pt-Regular.ttf
   - Resources/GoogleSansFlex_24pt-Medium.ttf
   - Resources/GoogleSansFlex_24pt-SemiBold.ttf
+  - Resources/AppSecret.txt
