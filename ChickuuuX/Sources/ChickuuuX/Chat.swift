@@ -82,10 +82,21 @@ final class ChatStore: ObservableObject {
                 status == 401 ? "Couldn't connect. Please try again." : "Server error \(status)."])
         }
         struct Piece: Decodable { let t: String }
+        // Show whole paragraphs, each fading in, rather than a typing effect.
+        var pending = ""
+        func show(_ part: Substring) {
+            withAnimation(.easeIn(duration: 0.5)) { update(id) { $0.text += part } }
+        }
         for try await line in bytes.lines {
             guard let piece = try? JSONDecoder().decode(Piece.self, from: Data(line.utf8)) else { continue }
-            withAnimation(.easeOut(duration: 0.18)) { update(id) { $0.text += piece.t } }
+            pending += piece.t
+            if let gap = pending.range(of: "\n\n", options: .backwards) {
+                show(pending[..<gap.upperBound])
+                pending.removeSubrange(..<gap.upperBound)
+            }
         }
+        try Task.checkCancellation()
+        if !pending.isEmpty { show(pending[...]) }
     }
 }
 
@@ -105,6 +116,8 @@ struct ChatView: View {
                 .padding(.vertical, 8)
             }
             .scrollIndicators(.hidden)
+            .scrollDismissesKeyboard(.interactively)
+            .contentMargins(.horizontal, 16, for: .scrollContent)
             .defaultScrollAnchor(.bottom)
             .onChange(of: chat.messages) {
                 withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("end", anchor: .bottom) }
@@ -136,6 +149,7 @@ struct ChatView: View {
             MarkdownText(message.text)
                 .foregroundStyle(message.failed ? Color.red : .white)
                 .textSelection(.enabled)
+                .transition(.opacity)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -163,6 +177,7 @@ struct MarkdownText: View {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 view(for: block)
                     .fixedSize(horizontal: false, vertical: true)
+                    .transition(.opacity)
             }
         }
     }

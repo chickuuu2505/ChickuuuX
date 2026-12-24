@@ -58,26 +58,26 @@ struct ContentView: View {
                 .opacity(isKeyboardOpen || isChatting ? 0 : 1)
                 .accessibilityHidden(isKeyboardOpen || isChatting)
 
-            VStack(spacing: 0) {
-                // Rides up with the keyboard, together with the input bar.
-                if isChatting {
-                    ChatView(chat: chat)
-                        .padding(.top, 64)
-                        .padding(.bottom, 10)
-                        .transition(.opacity)
-                } else {
-                    suggestions
-                        .padding(.bottom, 18)
-                        .transition(.opacity)
+            // One scroll view for the whole chat, with the bars laid over it,
+            // so messages fade out under them instead of being clipped.
+            ChatView(chat: chat)
+                .softEdgeBars {
+                    VStack(spacing: 0) {
+                        if !isChatting {
+                            suggestions
+                                .padding(.bottom, 18)
+                                .transition(.opacity)
+                        }
+
+                        modePicker
+                            .padding(.bottom, 12)
+
+                        inputBar
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 10)
+                    .padding(.bottom, 8)
                 }
-
-                modePicker
-                    .padding(.bottom, 12)
-
-                inputBar
-            }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 8)
 
             topControls
         }
@@ -418,6 +418,22 @@ private enum ModelChoice: CaseIterable, Identifiable {
 }
 
 private extension View {
+    /// Apple's soft scroll edge effect (iOS 26) under the top and bottom bars.
+    @ViewBuilder
+    func softEdgeBars<Bottom: View>(@ViewBuilder bottom: () -> Bottom) -> some View {
+        if #available(iOS 26.0, *) {
+            self
+                .safeAreaBar(edge: .top, spacing: 0) { Color.clear.frame(height: 62) }
+                .safeAreaBar(edge: .bottom, spacing: 0, content: bottom)
+                .scrollEdgeEffectStyle(.soft, for: .vertical)
+        } else {
+            self
+                .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 62) }
+                .safeAreaInset(edge: .bottom, spacing: 0, content: bottom)
+        }
+    }
+
+
     @ViewBuilder
     func glassCircle() -> some View {
         if #available(iOS 26.0, *) {
