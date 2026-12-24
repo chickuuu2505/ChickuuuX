@@ -141,47 +141,144 @@ struct ChatView: View {
     }
 }
 
-/// Renders an assistant reply as rich text: headings, bullet/numbered lists,
-/// bold/italic, inline code, links, quotes, code blocks.
+/// Lays a reply out block by block, because SwiftUI's Text ignores Markdown
+/// lists, headings and paragraph breaks.
 struct MarkdownText: View {
     let text: String
 
     init(_ text: String) { self.text = text }
 
+    private enum Block {
+        case heading(Int, String)
+        case item(marker: String, depth: Int, text: String)
+        case quote(String)
+        case code(String)
+        case table([[String]])
+        case rule
+        case paragraph(String)
+    }
+
     var body: some View {
-        if let attributed = try? AttributedString(markdown: normalized, options: .init(
-            allowsExtendedAttributes: true,
-            interpretedSyntax: .full,
-            failurePolicy: .returnPartiallyParsedIfPossible
-        )) {
-            Text(attributed)
-                .fixedSize(horizontal: false, vertical: true)
-        } else {
-            Text(text)
-                .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                view(for: block)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
-    /// Markdown needs a blank line before a list, and Gemini often puts
-    /// a single newline between paragraphs/lists. Normalise that so
-    /// bullets and numbered lists render as lists.
-    private var normalized: String {
-        let lines = text.replacingOccurrences(of: "\r\n", with: "\n")
-            .components(separatedBy: "\n")
-        var out: [String] = []
-        for line in lines {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            let isList = trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ")
-                || trimmed.hasPrefix("+ ") || trimmed.hasPrefix("• ")
-                || trimmed.range(of: #"^\d+[\.\)]\s"#, options: .regularExpression) != nil
-            if isList, let prev = out.last, !prev.isEmpty,
-               !(prev.trimmingCharacters(in: .whitespaces).hasPrefix("- ") || prev.trimmingCharacters(in: .whitespaces).hasPrefix("* ")),
-               prev.range(of: #"^\s*\d+[\.\)]\s"#, options: .regularExpression) == nil {
-                out.append("")
+    @ViewBuilder
+    private func view(for block: Block) -> some View {
+        switch block {
+        case let .heading(level, value):
+            inline(value)
+                .font(AppFont.font(level == 1 ? 23 : level == 2 ? 20 : 18, .semibold))
+                .padding(.top, 6)
+        case let .item(marker, depth, value):
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(marker).frame(minWidth: 18, alignment: .trailing)
+                inline(value)
             }
-            out.append(line)
+            .padding(.leading, CGFloat(depth) * 20)
+        case let .quote(value):
+            inline(value)
+                .opacity(0.8)
+                .padding(.leading, 12)
+                .overlay(alignment: .leading) { Capsule().frame(width: 3).opacity(0.4) }
+        case let .code(value):
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(value)
+                    .font(.system(size: 14, design: .monospaced))
+                    .fixedSize()
+                    .padding(12)
+            }
+            .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+        case let .table(rows):
+            ScrollView(.horizontal, showsIndicators: false) {
+                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { index, cells in
+                        GridRow {
+                            ForEach(Array(cells.enumerated()), id: \.offset) { _, cell in
+                                inline(cell)
+                                    .fontWeight(index == 0 ? .semibold : .regular)
+                                    .frame(maxWidth: 220, alignment: .leading)
+                            }
+                        }
+                        if index == 0 { Divider() }
+                    }
+                }
+            }
+        case .rule:
+            Divider()
+        case let .paragraph(value):
+            inline(value).lineSpacing(4)
         }
-        return out.joined(separator: "\n")
+    }
+
+    /// Bold, italic, inline code and links.
+    private func inline(_ value: String) -> Text {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        guard let attributed = try? AttributedString(markdown: value, options: options) else { return Text(value) }
+        return Text(attributed)
+    }
+
+    private var blocks: [Block] {
+        var result: [Block] = []
+        var code: [String]?
+        var table: [[String]] = []
+
+        func flushTable() {
+            if !table.isEmpty { result.append(.table(table)); table = [] }
+        }
+
+        for line in text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+
+            if trimmed.hasPrefix("```") {
+                flushTable()
+                if let open = code {
+                    result.append(.code(open.joined(separator: "\n")))
+                    code = nil
+                } else {
+                    code = []
+                }
+                continue
+            }
+            if code != nil { code?.append(line); continue }
+
+            if trimmed.hasPrefix("|") {
+                let cells = trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "|"))
+                    .components(separatedBy: "|")
+                    .map { $0.trimmingCharacters(in: .whitespaces) }
+                // Skip the |---|---| separator row.
+                if !cells.allSatisfy({ $0.allSatisfy { "-: ".contains($0) } }) { table.append(cells) }
+                continue
+            }
+            flushTable()
+
+            let depth = min(line.prefix { $0 == " " || $0 == "\t" }.count / 2, 3)
+
+            if trimmed.isEmpty { continue }
+            if trimmed == "---" || trimmed == "***" {
+                result.append(.rule)
+            } else if let mark = trimmed.range(of: #"^#{1,6}\s+"#, options: .regularExpression) {
+                result.append(.heading(trimmed.prefix { $0 == "#" }.count, String(trimmed[mark.upperBound...])))
+            } else if let mark = trimmed.range(of: #"^[-*+•◦]\s+"#, options: .regularExpression) {
+                result.append(.item(marker: "•", depth: depth, text: String(trimmed[mark.upperBound...])))
+            } else if let mark = trimmed.range(of: #"^\d+[.)]\s+"#, options: .regularExpression) {
+                let number = trimmed[mark].trimmingCharacters(in: .whitespaces)
+                result.append(.item(marker: number, depth: depth, text: String(trimmed[mark.upperBound...])))
+            } else if trimmed.hasPrefix(">") {
+                result.append(.quote(String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces)))
+            } else {
+                result.append(.paragraph(trimmed))
+            }
+        }
+
+        flushTable()
+        // A code block that is still streaming in.
+        if let open = code { result.append(.code(open.joined(separator: "\n"))) }
+        return result
     }
 }
 
