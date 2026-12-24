@@ -17,7 +17,7 @@ When explaining a process between several parts, you may add one flow card:
 \`\`\`
 icon is an Apple SF Symbol name. Set highlight true only on the final step.
 
-When comparing two or three options, you may add one compare card (include a `value` when a concrete figure/example makes the comparison clearer, e.g. an amount, rate or price):
+When comparing two or three options, you may add one compare card (include a value when a concrete figure/example makes the comparison clearer, e.g. an amount, rate or price):
 \`\`\`compare
 {"items":[{"title":"Savings Account","badge":"Earns interest","value":"₹1,00,000","text":"One or two sentences.","positive":true}]}
 \`\`\`
