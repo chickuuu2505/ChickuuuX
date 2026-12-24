@@ -5,7 +5,12 @@ const GEMINI_FALLBACKS = (process.env.GEMINI_FALLBACKS || "gemini-3.5-flash-lite
   .split(",")
   .map((model) => model.trim())
   .filter(Boolean);
-const OPENROUTER_MODEL = process.env.OPENROUTER_MODEL || "openrouter/auto";
+// "OpenRouter (Auto)" — let OpenRouter pick a free model for each request.
+// openrouter/free is the Free Models Router; the last entry is a safe fallback.
+const OPENROUTER_MODELS = (process.env.OPENROUTER_MODEL || "openrouter/free,nvidia/nemotron-3.5-super-vl:free")
+  .split(",")
+  .map((model) => model.trim())
+  .filter(Boolean);
 const RETRYABLE = new Set([429, 500, 502, 503, 504]);
 
 async function fetchWithHeaderTimeout(url, init, ms = 10000) {
@@ -71,23 +76,33 @@ export default async function handler(req, res) {
       return res.status(lastStatus).json({ error: `The model returned error ${lastStatus}.` });
     }
   } else {
-    for (let attempt = 0; attempt < 3; attempt++) {
-      upstream = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model: OPENROUTER_MODEL,
-          stream: true,
-          messages: messages.map((m) => ({ role: m.role, content: m.text })),
-        }),
-      });
-      if (upstream.ok) break;
-      const errorText = await upstream.text();
-      console.error(upstream.status, errorText);
-      if (!RETRYABLE.has(upstream.status) || attempt === 2) {
-        return res.status(upstream.status).json({ error: `The model returned error ${upstream.status}.` });
+    let lastStatus = 503;
+    for (const candidate of OPENROUTER_MODELS) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        upstream = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            model: candidate,
+            stream: true,
+            messages: messages.map((m) => ({ role: m.role, content: m.text })),
+          }),
+        });
+        if (upstream.ok) break;
+        lastStatus = upstream.status;
+        const errorText = await upstream.text();
+        console.error(candidate, upstream.status, errorText);
+        // 402 = no credits for this route: try the next candidate instead.
+        if (upstream.status === 402) break;
+        if (!RETRYABLE.has(upstream.status)) {
+          return res.status(upstream.status).json({ error: `The model returned error ${upstream.status}.` });
+        }
+        await new Promise((resolve) => setTimeout(resolve, 800 * (attempt + 1)));
       }
-      await new Promise((resolve) => setTimeout(resolve, 1200 * (attempt + 1)));
+      if (upstream && upstream.ok) break;
+    }
+    if (!upstream || !upstream.ok) {
+      return res.status(lastStatus).json({ error: `The model returned error ${lastStatus}.` });
     }
   }
 
