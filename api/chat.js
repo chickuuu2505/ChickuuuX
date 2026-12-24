@@ -26,6 +26,11 @@ export default async function handler(req, res) {
         stream: true,
         // DeepSeek Flash thinks by default; turn it off for fast replies.
         thinking: { type: "disabled" },
+        // Server-side web tools: the model decides when to search or read a link.
+        tools: [
+          { type: "deepseek_web_search" },
+          { type: "deepseek_read_url" },
+        ],
         messages: messages.map((m) => ({ role: m.role, content: m.text })),
       }),
     });
