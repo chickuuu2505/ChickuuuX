@@ -133,11 +133,55 @@ struct ChatView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            Text(LocalizedStringKey(message.text))
+            MarkdownText(message.text)
                 .foregroundStyle(message.failed ? Color.red : .white)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+}
+
+/// Renders an assistant reply as rich text: headings, bullet/numbered lists,
+/// bold/italic, inline code, links, quotes, code blocks.
+struct MarkdownText: View {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        if let attributed = try? AttributedString(markdown: normalized, options: .init(
+            allowsExtendedAttributes: true,
+            interpretedSyntax: .full,
+            failurePolicy: .returnPartiallyParsedIfPossible
+        )) {
+            Text(attributed)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            Text(text)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// Markdown needs a blank line before a list, and Gemini often puts
+    /// a single newline between paragraphs/lists. Normalise that so
+    /// bullets and numbered lists render as lists.
+    private var normalized: String {
+        let lines = text.replacingOccurrences(of: "\r\n", with: "\n")
+            .components(separatedBy: "\n")
+        var out: [String] = []
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            let isList = trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ")
+                || trimmed.hasPrefix("+ ") || trimmed.hasPrefix("• ")
+                || trimmed.range(of: #"^\d+[\.\)]\s"#, options: .regularExpression) != nil
+            if isList, let prev = out.last, !prev.isEmpty,
+               !(prev.trimmingCharacters(in: .whitespaces).hasPrefix("- ") || prev.trimmingCharacters(in: .whitespaces).hasPrefix("* ")),
+               prev.range(of: #"^\s*\d+[\.\)]\s"#, options: .regularExpression) == nil {
+                out.append("")
+            }
+            out.append(line)
+        }
+        return out.joined(separator: "\n")
     }
 }
 
