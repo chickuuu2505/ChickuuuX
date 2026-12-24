@@ -171,7 +171,7 @@ struct ChatView: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: 16) {
+                LazyVStack(spacing: 24) {
                     ForEach(chat.messages) { message in
                         row(message)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -181,7 +181,8 @@ struct ChatView: View {
             }
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.interactively)
-            .contentMargins(.horizontal, 16, for: .scrollContent)
+            .contentMargins(.horizontal, 18, for: .scrollContent)
+            .modifier(JumpToLatest { withAnimation(.snappy) { proxy.scrollTo(chat.messages.last?.id, anchor: .bottom) } })
             // Scroll only when a question is sent. Arriving text never moves the view.
             .onChange(of: chat.messages.count) {
                 guard let question = chat.messages.last(where: { $0.isUser }) else { return }
@@ -196,7 +197,7 @@ struct ChatView: View {
             Text(message.text)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
-                .background(Color(red: 0.09, green: 0.15, blue: 0.39), in: RoundedRectangle(cornerRadius: 20))
+                .background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 22))
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.leading, 48)
         } else if message.text.isEmpty && message.images.isEmpty {
@@ -270,6 +271,14 @@ struct ChatView: View {
                     .contentShape(Rectangle())
             }
             .accessibilityLabel("Dislike")
+
+            ShareLink(item: message.text) {
+                Image(systemName: "square.and.arrow.up")
+                    .font(.system(size: 17))
+                    .frame(width: 44, height: 40)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Share")
         }
         .buttonStyle(.plain)
         .foregroundStyle(.white.opacity(0.78))
@@ -358,6 +367,8 @@ struct MarkdownText: View {
         case steps([Step])
         case quote(String)
         case code(String)
+        case flow(FlowData)
+        case compare(CompareData)
         case table([[String]])
         case rule
         case paragraph(String)
@@ -387,12 +398,18 @@ struct MarkdownText: View {
                     .transition(.opacity)
             }
         }
+        .font(AppFont.font(17))
+        .lineSpacing(5)
     }
 
     /// Tighter spacing so a list/steps block sits snugly between the paragraph
     /// above and the paragraph below, while standalone blocks keep their air.
     private func topSpacing(before index: Int, in items: [Block]) -> CGFloat {
         guard index > 0 else { return 0 }
+        if case .heading = items[index] { return 26 }
+        if case .rule = items[index] { return 22 }
+        if case .rule = items[index - 1] { return 4 }
+        if case .item = items[index - 1], case .item = items[index] { return 8 }
         switch (items[index - 1], items[index]) {
         case (.paragraph, .steps), (.paragraph, .item),
              (.steps, .paragraph), (.item, .paragraph),
@@ -408,17 +425,19 @@ struct MarkdownText: View {
         switch block {
         case let .heading(level, value):
             inline(value)
-                .font(AppFont.font(level == 1 ? 23 : level == 2 ? 20 : 18, .semibold))
-                .padding(.top, 6)
+                .font(AppFont.font(level == 1 ? 25 : level == 2 ? 22 : 19, .semibold))
         case let .item(marker, depth, value):
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(marker)
-                    .fontWeight(.medium)
-                    .frame(minWidth: 18, alignment: .trailing)
-                    .foregroundStyle(.white.opacity(0.85))
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                if marker == "•" {
+                    Circle()
+                        .frame(width: 6, height: 6)
+                        .alignmentGuide(.firstTextBaseline) { $0[.bottom] + 3 }
+                } else {
+                    Text(marker)
+                }
                 inline(value)
             }
-            .padding(.leading, CGFloat(depth) * 20)
+            .padding(.leading, 8 + CGFloat(depth) * 20)
         case let .steps(items):
             StepsCard(steps: items)
         case let .quote(value):
@@ -427,32 +446,61 @@ struct MarkdownText: View {
                 .padding(.leading, 12)
                 .overlay(alignment: .leading) { Capsule().frame(width: 3).opacity(0.4) }
         case let .code(value):
-            ScrollView(.horizontal, showsIndicators: false) {
-                Text(value)
-                    .font(.system(size: 14, design: .monospaced))
-                    .fixedSize()
-                    .padding(12)
-            }
-            .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
-        case let .table(rows):
-            ScrollView(.horizontal, showsIndicators: false) {
-                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
-                    ForEach(Array(rows.enumerated()), id: \.offset) { index, cells in
-                        GridRow {
-                            ForEach(Array(cells.enumerated()), id: \.offset) { _, cell in
-                                inline(cell)
-                                    .fontWeight(index == 0 ? .semibold : .regular)
-                                    .frame(maxWidth: 220, alignment: .leading)
-                            }
-                        }
-                        if index == 0 { Divider() }
-                    }
+            VStack(alignment: .leading, spacing: 0) {
+                Button {
+                    UIPasteboard.general.string = value
+                } label: {
+                    Label("Copy code", systemImage: "doc.on.doc")
+                        .font(AppFont.font(13))
+                        .opacity(0.7)
+                        .padding(12)
+                }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    Text(value)
+                        .font(.system(size: 14, design: .monospaced))
+                        .fixedSize()
+                        .padding([.horizontal, .bottom], 14)
                 }
             }
+            .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
+        case let .table(rows):
+            // Narrow tables fill the width; wide ones scroll sideways.
+            if (rows.first?.count ?? 0) <= 3 {
+                table(rows, cellWidth: .infinity)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    table(rows, cellWidth: 160).fixedSize(horizontal: true, vertical: false)
+                }
+            }
+        case let .flow(data):
+            FlowCard(data: data)
+        case let .compare(data):
+            CompareCard(data: data)
         case .rule:
-            Divider()
+            Divider().overlay(.white.opacity(0.1))
         case let .paragraph(value):
-            inline(value).lineSpacing(4)
+            inline(value)
+        }
+    }
+
+    /// Ruled rows with no outer border.
+    private func table(_ rows: [[String]], cellWidth: CGFloat) -> some View {
+        Grid(alignment: .topLeading, horizontalSpacing: 14, verticalSpacing: 12) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { index, cells in
+                GridRow {
+                    ForEach(Array(cells.enumerated()), id: \.offset) { _, cell in
+                        inline(cell)
+                            .font(AppFont.font(15, index == 0 ? .semibold : .regular))
+                            .frame(maxWidth: cellWidth, alignment: .leading)
+                    }
+                }
+                Divider()
+                    .overlay(.white.opacity(0.12))
+                    .gridCellUnsizedAxes(.horizontal)
+            }
         }
     }
 
@@ -470,6 +518,20 @@ struct MarkdownText: View {
     private var blocks: [Block] {
         var result: [Block] = []
         var code: [String]?
+        var language = ""
+
+        // A finished fenced block: a card if it is valid card JSON, else code.
+        func fenced(_ lines: [String]) -> Block {
+            let body = lines.joined(separator: "\n")
+            let json = Data(body.utf8)
+            if language == "flow", let data = try? JSONDecoder().decode(FlowData.self, from: json) {
+                return .flow(data)
+            }
+            if language == "compare", let data = try? JSONDecoder().decode(CompareData.self, from: json) {
+                return .compare(data)
+            }
+            return .code(body)
+        }
         var table: [[String]] = []
         var steps: [Step] = []
 
@@ -506,10 +568,11 @@ struct MarkdownText: View {
             if trimmed.hasPrefix("```") {
                 flushTable(); flushSteps()
                 if let open = code {
-                    result.append(.code(open.joined(separator: "\n")))
+                    result.append(fenced(open))
                     code = nil
                 } else {
                     code = []
+                    language = trimmed.dropFirst(3).trimmingCharacters(in: .whitespaces).lowercased()
                 }
                 continue
             }
@@ -579,8 +642,45 @@ struct MarkdownText: View {
         flushSteps()
         flushTable()
         // A code block that is still streaming in.
-        if let open = code { result.append(.code(open.joined(separator: "\n"))) }
+        // Half-received card JSON stays hidden until its block closes.
+        if let open = code, language != "flow", language != "compare" {
+            result.append(.code(open.joined(separator: "\n")))
+        }
         return result
+    }
+}
+
+/// A round "down" button, shown while there is more of the chat below.
+private struct JumpToLatest: ViewModifier {
+    let action: () -> Void
+    @State private var hasMore = false
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content
+                .onScrollGeometryChange(for: Bool.self) { area in
+                    area.contentSize.height + area.contentInsets.bottom - area.visibleRect.maxY > 60
+                } action: { _, more in
+                    withAnimation(.easeOut(duration: 0.2)) { hasMore = more }
+                }
+                .overlay(alignment: .bottom) {
+                    if hasMore {
+                        Button(action: action) {
+                            Image(systemName: "arrow.down")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 38, height: 38)
+                                .background(.ultraThinMaterial, in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.bottom, 8)
+                        .transition(.scale.combined(with: .opacity))
+                        .accessibilityLabel("Scroll to latest")
+                    }
+                }
+        } else {
+            content
+        }
     }
 }
 
