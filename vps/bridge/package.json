@@ -1,0 +1,9 @@
+{
+  "name": "chickuuux-bridge",
+  "private": true,
+  "type": "module",
+  "description": "Bridge server for ChickuuuX: iOS app -> Gemini web via the VPS browser.",
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

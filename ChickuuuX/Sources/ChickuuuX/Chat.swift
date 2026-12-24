@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum AppConfig {
-    static let defaultServer = "https://chickuuux.vercel.app"
+    static let defaultServer = "https://3000-agrknvpz4xvkxfnk6dm5xhhcte.instabox.tech"
 
     static let appSecret: String = {
         let url = Bundle.main.url(forResource: "AppSecret", withExtension: "txt")
