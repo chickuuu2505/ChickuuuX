@@ -1,5 +1,6 @@
-// Content script on gemini.google.com. Types a prompt into the composer,
-// clicks send, then streams the assistant answer back to the background worker.
+// Content script on gemini.google.com. Types a prompt into the composer, sends it,
+// and streams the assistant answer back to the background worker.
+// Tuned for low latency (tight 25ms polling, immediate delta push) and reliability.
 (() => {
   const send = (msg) => {
     try {
@@ -12,6 +13,7 @@
   let busy = false;
   let activeId = null;
   let abort = false;
+  let finishActive = null;
 
   function composer() {
     return (
@@ -30,20 +32,71 @@
     );
   }
 
-  function newResponses(startIndex) {
-    return [...document.querySelectorAll('model-response')].slice(startIndex);
+  function responseCount() {
+    return document.querySelectorAll('model-response').length;
   }
 
   function responseText(response) {
     const content =
-      response.querySelector('message-content') || response.querySelector('.markdown') || response;
-    return (content.innerText || '').trim();
+      response.querySelector('message-content') || response.querySelector('.markdown');
+    if (content) {
+      const t = (content.innerText || '').trim();
+      if (t) return t;
+    }
+    return (response.innerText || '').replace(/^Gemini said\s*/i, '').trim();
   }
 
   function isStreaming() {
     return [...document.querySelectorAll('button')].some((b) =>
-      /stop response/i.test(b.getAttribute('aria-label') || '')
+      /stop|interrupt|pause/i.test(b.getAttribute('aria-label') || '')
     );
+  }
+
+  function composerText() {
+    const ed = composer();
+    return ed ? (ed.textContent || '').trim() : '';
+  }
+
+  function typeText(editor, text) {
+    editor.focus();
+    // Replace any existing content, then insert the new text.
+    const sel = window.getSelection();
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    sel.removeAllRanges();
+    sel.addRange(range);
+    document.execCommand('insertText', false, text);
+    editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+  }
+
+  async function trySend(editor, startIndex) {
+    let button = null;
+    for (let i = 0; i < 120; i++) {
+      button = sendButton();
+      if (button) break;
+      await wait(25);
+    }
+    if (!button) return false;
+
+    const sent = () => {
+      // Gemini clears the composer and/or starts a new response/stream when sent.
+      return (
+        !composerText() ||
+        responseCount() > startIndex ||
+        isStreaming()
+      );
+    };
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      button.click();
+      for (let i = 0; i < 80; i++) {
+        if (sent()) return true;
+        await wait(25);
+      }
+      button = sendButton();
+      if (!button) return false;
+    }
+    return false;
   }
 
   async function handlePrompt(id, text) {
@@ -54,37 +107,44 @@
     busy = true;
     activeId = id;
     abort = false;
+
+    let interval = null;
+    let safety = null;
+    let lastText = '';
+    let lastChange = Date.now();
+    let startedAt = Date.now();
+    let finished = false;
+
+    const cleanup = () => {
+      if (interval) clearInterval(interval);
+      if (safety) clearTimeout(safety);
+    };
+
+    const finish = (err) => {
+      if (finished) return;
+      finished = true;
+      cleanup();
+      busy = false;
+      activeId = null;
+      finishActive = null;
+      if (abort) return;
+      if (err) send({ type: 'error', id, message: String(err) });
+      else send({ type: 'done', id, text: lastText });
+    };
+    finishActive = finish;
+
     try {
       const editor = composer();
       if (!editor) throw new Error('composer not found');
-      editor.focus();
-      if (editor.textContent && editor.textContent.trim()) {
-        editor.textContent = '';
-        editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }));
-      }
-      document.execCommand('insertText', false, text);
-      editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+      typeText(editor, text);
 
-      // Wait for the send button to appear.
-      let button = null;
-      for (let i = 0; i < 20; i++) {
-        await wait(150);
-        button = sendButton();
-        if (button) break;
-      }
-      if (!button) throw new Error('send button not found');
+      const startIndex = responseCount();
+      const sent = await trySend(editor, startIndex);
+      if (!sent) throw new Error('could not send message');
 
-      // Count responses that already exist so we only read the new one.
-      const startIndex = document.querySelectorAll('model-response').length;
-      button.click();
-
-      let lastText = '';
-      let stable = 0;
-      const started = Date.now();
-      while (Date.now() - started < 120000) {
-        await wait(100);
-        if (abort) return;
-        const responses = newResponses(startIndex);
+      const read = () => {
+        if (finished || abort) return;
+        const responses = [...document.querySelectorAll('model-response')].slice(startIndex);
         let current = '';
         for (let i = responses.length - 1; i >= 0; i--) {
           const t = responseText(responses[i]);
@@ -99,25 +159,29 @@
           if (lastText && current.startsWith(lastText)) {
             const delta = current.slice(lastText.length);
             if (delta) send({ type: 'chunk', id, text: delta });
-          } else if (current && !lastText) {
+          } else if (!lastText) {
             send({ type: 'chunk', id, text: current });
           }
           lastText = current;
-          stable = 0;
-        } else if (current && current === lastText) {
-          stable++;
+          lastChange = Date.now();
         }
 
-        // Finished: we have text, streaming has stopped, and it held steady.
-        if (lastText && !streaming && stable >= 5) break;
-        if (lastText && stable >= 40) break;
-      }
-      send({ type: 'done', id, text: lastText });
+        // Finished: text present, streaming stopped, and it held steady.
+        if (current && !streaming && Date.now() - lastChange > 50) {
+          finish();
+          return;
+        }
+        // Stall guard: nothing captured after a long wait — stop so we never hang.
+        if (!lastText && Date.now() - startedAt > 20000) {
+          finish();
+        }
+      };
+
+      interval = setInterval(read, 25);
+      safety = setTimeout(() => finish(), 120000);
+      read();
     } catch (e) {
-      send({ type: 'error', id, message: String((e && e.message) || e) });
-    } finally {
-      busy = false;
-      activeId = null;
+      finish((e && e.message) || String(e));
     }
   }
 
@@ -126,7 +190,10 @@
       handlePrompt(msg.id, msg.text);
       sendResponse({ ack: true });
     } else if (msg && msg.type === 'cancel') {
-      if (msg.id === activeId) abort = true;
+      if (msg.id === activeId) {
+        abort = true;
+        if (finishActive) finishActive();
+      }
       sendResponse({ ack: true });
     }
     return false;
