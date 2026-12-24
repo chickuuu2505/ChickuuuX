@@ -79,7 +79,10 @@ struct ContentView: View {
 
             // One scroll view for the whole chat, with the bars laid over it,
             // so messages fade out under them instead of being clipped.
-            ChatView(chat: chat)
+            ChatView(chat: chat) { question in
+                guard !chat.isReplying else { return }
+                chat.send(question, model: "deepseek")
+            }
                 .softEdgeBars(top: { topControls }) {
                     VStack(spacing: 0) {
                         if !isChatting {

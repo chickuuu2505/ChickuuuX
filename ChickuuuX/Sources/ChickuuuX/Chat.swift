@@ -29,6 +29,7 @@ struct ChatMessage: Identifiable, Equatable {
     var text: String
     var failed = false
     var images: [WebImage] = []
+    var followUps: [String] = []
 }
 
 @MainActor
@@ -74,6 +75,10 @@ final class ChatStore: ObservableObject {
         change(&messages[index])
     }
 
+    private func messageFollowUps(_ id: UUID) -> [String] {
+        messages.first(where: { $0.id == id })?.followUps ?? []
+    }
+
     private func stream(_ history: [[String: String]], model: String, into id: UUID) async throws {
         guard let url = URL(string: AppConfig.server + "/api/chat") else { throw URLError(.badURL) }
         var request = URLRequest(url: url)
@@ -95,6 +100,7 @@ final class ChatStore: ObservableObject {
             let title: String?
             let page: String?
         }
+        struct FollowUpPiece: Decodable { let f: String }
         // Show whole paragraphs, each fading in, rather than a typing effect.
         var pending = ""
         func show(_ part: Substring) {
@@ -110,6 +116,10 @@ final class ChatStore: ObservableObject {
                 }
             } else if let image = try? JSONDecoder().decode(ImagePiece.self, from: data) {
                 update(id) { $0.images.append(WebImage(url: image.i, thumb: image.thumb ?? image.i, title: image.title ?? "", page: image.page ?? "")) }
+            } else if let followUp = try? JSONDecoder().decode(FollowUpPiece.self, from: data) {
+                if !messageFollowUps(id).contains(followUp.f) {
+                    update(id) { $0.followUps.append(followUp.f) }
+                }
             }
         }
         try Task.checkCancellation()
@@ -119,6 +129,12 @@ final class ChatStore: ObservableObject {
 
 struct ChatView: View {
     @ObservedObject var chat: ChatStore
+    var onAsk: ((String) -> Void)? = nil
+
+    /// Follow-ups belong to the latest reply only.
+    private var lastAssistantID: UUID? {
+        chat.messages.last(where: { !$0.isUser })?.id
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -127,6 +143,10 @@ struct ChatView: View {
                     ForEach(chat.messages) { message in
                         row(message)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
+                        if !message.isUser, !message.followUps.isEmpty, message.id == lastAssistantID {
+                            followUps(message.followUps)
+                                .transition(.opacity)
+                        }
                     }
                 }
                 .padding(.vertical, 8)
@@ -140,6 +160,39 @@ struct ChatView: View {
                 withAnimation(.easeOut(duration: 0.3)) { proxy.scrollTo(question.id, anchor: .top) }
             }
         }
+    }
+
+    /// Tappable follow-up chips: tapping sends that question as the next message.
+    private func followUps(_ questions: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(questions, id: \.self) { question in
+                Button {
+                    onAsk?(question)
+                } label: {
+                    HStack(spacing: 8) {
+                        Text(question)
+                            .font(AppFont.font(15))
+                            .foregroundStyle(.white.opacity(0.92))
+                            .multilineTextAlignment(.leading)
+                            .lineLimit(2)
+                        Spacer(minLength: 4)
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.45))
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 11)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 14).strokeBorder(.white.opacity(0.16), lineWidth: 1)
+                    }
+                    .contentShape(RoundedRectangle(cornerRadius: 14))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
