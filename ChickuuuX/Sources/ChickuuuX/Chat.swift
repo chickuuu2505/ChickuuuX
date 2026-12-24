@@ -457,16 +457,21 @@ struct MarkdownText: View {
             if !steps.isEmpty { result.append(.steps(steps)); steps = [] }
         }
 
-        // Turn "**Title** body" or "**Title**" into separate title/body parts.
+        // Turn "**Title** body" / "**Title**: body" / "**Title** – body"
+        // into separate title/body parts.
         func splitTitle(_ value: String) -> (String?, String) {
             let pattern = #"^\*\*([^*]+)\*\*"#
             guard let range = value.range(of: pattern, options: .regularExpression) else {
                 return (nil, value)
             }
-            let matched = String(value[range])
-            let title = matched.replacingOccurrences(of: "**", with: "")
+            let title = String(value[range]).replacingOccurrences(of: "**", with: "")
                 .trimmingCharacters(in: .whitespaces)
-            let rest = value[range.upperBound...].trimmingCharacters(in: .whitespaces)
+            var rest = value[range.upperBound...].trimmingCharacters(in: .whitespaces)
+            // Drop a leading ":", "–", "—" or "-" separator.
+            for sep in [":", "–", "—", " -"] where rest.hasPrefix(sep) {
+                rest = String(rest.dropFirst(sep.count)).trimmingCharacters(in: .whitespaces)
+                break
+            }
             return (title, rest)
         }
 
