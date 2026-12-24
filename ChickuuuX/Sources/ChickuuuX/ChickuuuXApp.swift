@@ -48,6 +48,8 @@ struct ContentView: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             AmbientBottomGlow(isKeyboardOpen: isKeyboardOpen || isChatting)
+                .opacity(isChatting ? 0 : 1)
+                .animation(.easeOut(duration: 0.4), value: isChatting)
 
             // Keyboard closed: the text is centred on the whole screen.
             // Keyboard open: the logo + text pair is centred above the input bar.
@@ -58,10 +60,28 @@ struct ContentView: View {
                 .opacity(isKeyboardOpen || isChatting ? 0 : 1)
                 .accessibilityHidden(isKeyboardOpen || isChatting)
 
+            // Blue fade behind the top buttons; messages dissolve into it.
+            LinearGradient(
+                stops: [
+                    .init(color: Color(red: 0.09, green: 0.15, blue: 0.39), location: 0),
+                    .init(color: Color(red: 0.09, green: 0.15, blue: 0.39).opacity(0.7), location: 0.4),
+                    .init(color: Color(red: 0.09, green: 0.15, blue: 0.39).opacity(0.25), location: 0.72),
+                    .init(color: .clear, location: 1),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: 170)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+            .opacity(isChatting ? 1 : 0)
+            .animation(.easeInOut(duration: 0.4), value: isChatting)
+
             // One scroll view for the whole chat, with the bars laid over it,
             // so messages fade out under them instead of being clipped.
             ChatView(chat: chat)
-                .softEdgeBars {
+                .softEdgeBars(top: { topControls }) {
                     VStack(spacing: 0) {
                         if !isChatting {
                             suggestions
@@ -79,23 +99,6 @@ struct ContentView: View {
                     .padding(.bottom, 8)
                 }
 
-            // Blue fade behind the top buttons; messages dissolve into it.
-            LinearGradient(
-                stops: [
-                    .init(color: Color(red: 0.09, green: 0.15, blue: 0.39), location: 0),
-                    .init(color: Color(red: 0.09, green: 0.15, blue: 0.39).opacity(0.7), location: 0.4),
-                    .init(color: Color(red: 0.09, green: 0.15, blue: 0.39).opacity(0.25), location: 0.72),
-                    .init(color: .clear, location: 1),
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: 170)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .ignoresSafeArea()
-            .allowsHitTesting(false)
-
-            topControls
         }
         // iOS moves the content above the keyboard. This only tracks whether
         // it is open, using a matching animation.
@@ -197,7 +200,6 @@ struct ContentView: View {
         }
         .padding(.horizontal, 18)
         .padding(.top, 8)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private var modelMenu: some View {
@@ -436,15 +438,19 @@ private enum ModelChoice: CaseIterable, Identifiable {
 private extension View {
     /// Apple's soft scroll edge effect (iOS 26) under the top and bottom bars.
     @ViewBuilder
-    func softEdgeBars<Bottom: View>(@ViewBuilder bottom: () -> Bottom) -> some View {
+    func softEdgeBars<Top: View, Bottom: View>(
+        @ViewBuilder top: () -> Top,
+        @ViewBuilder bottom: () -> Bottom
+    ) -> some View {
         if #available(iOS 26.0, *) {
             self
-                .safeAreaBar(edge: .top, spacing: 0) { Color.clear.frame(height: 62) }
+                .safeAreaBar(edge: .top, spacing: 0, content: top)
                 .safeAreaBar(edge: .bottom, spacing: 0, content: bottom)
-                .scrollEdgeEffectStyle(.soft, for: .vertical)
+                .scrollEdgeEffectStyle(.soft, for: .top)
+                .scrollEdgeEffectStyle(.soft, for: .bottom)
         } else {
             self
-                .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 62) }
+                .safeAreaInset(edge: .top, spacing: 0, content: top)
                 .safeAreaInset(edge: .bottom, spacing: 0, content: bottom)
         }
     }
