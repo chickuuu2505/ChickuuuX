@@ -1,14 +1,14 @@
 export const config = { maxDuration: 60 };
 
 const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.8-flash";
-const GEMINI_FALLBACKS = (process.env.GEMINI_FALLBACKS || "gemini-3.6-flash,gemini-3.5-flash-lite")
+const GEMINI_FALLBACKS = (process.env.GEMINI_FALLBACKS || "gemini-3.5-flash-lite,gemini-3.6-flash")
   .split(",")
   .map((model) => model.trim())
   .filter(Boolean);
 const NEMOTRON_MODEL = "nvidia/nemotron-3.5-super-vl:free";
 const RETRYABLE = new Set([429, 500, 502, 503, 504]);
 
-async function fetchWithHeaderTimeout(url, init, ms = 17000) {
+async function fetchWithHeaderTimeout(url, init, ms = 10000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), ms);
   try {
@@ -71,18 +71,23 @@ export default async function handler(req, res) {
       return res.status(lastStatus).json({ error: `The model returned error ${lastStatus}.` });
     }
   } else {
-    upstream = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: NEMOTRON_MODEL,
-        stream: true,
-        messages: messages.map((m) => ({ role: m.role, content: m.text })),
-      }),
-    });
-    if (!upstream.ok) {
-      console.error(upstream.status, await upstream.text());
-      return res.status(upstream.status).json({ error: `The model returned error ${upstream.status}.` });
+    for (let attempt = 0; attempt < 3; attempt++) {
+      upstream = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: NEMOTRON_MODEL,
+          stream: true,
+          messages: messages.map((m) => ({ role: m.role, content: m.text })),
+        }),
+      });
+      if (upstream.ok) break;
+      const errorText = await upstream.text();
+      console.error(upstream.status, errorText);
+      if (!RETRYABLE.has(upstream.status) || attempt === 2) {
+        return res.status(upstream.status).json({ error: `The model returned error ${upstream.status}.` });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1200 * (attempt + 1)));
     }
   }
 
