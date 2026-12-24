@@ -79,6 +79,22 @@ struct ContentView: View {
                     .padding(.bottom, 8)
                 }
 
+            // Blue fade behind the top buttons; messages dissolve into it.
+            LinearGradient(
+                stops: [
+                    .init(color: Color(red: 0.09, green: 0.15, blue: 0.39), location: 0),
+                    .init(color: Color(red: 0.09, green: 0.15, blue: 0.39).opacity(0.7), location: 0.4),
+                    .init(color: Color(red: 0.09, green: 0.15, blue: 0.39).opacity(0.25), location: 0.72),
+                    .init(color: .clear, location: 1),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: 170)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+
             topControls
         }
         // iOS moves the content above the keyboard. This only tracks whether

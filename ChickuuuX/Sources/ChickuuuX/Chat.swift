@@ -111,16 +111,16 @@ struct ChatView: View {
                         row(message)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
-                    Color.clear.frame(height: 1).id("end")
                 }
                 .padding(.vertical, 8)
             }
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.interactively)
             .contentMargins(.horizontal, 16, for: .scrollContent)
-            .defaultScrollAnchor(.bottom)
-            .onChange(of: chat.messages) {
-                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("end", anchor: .bottom) }
+            // Scroll only when a question is sent. Arriving text never moves the view.
+            .onChange(of: chat.messages.count) {
+                guard let question = chat.messages.last(where: { $0.isUser }) else { return }
+                withAnimation(.easeOut(duration: 0.3)) { proxy.scrollTo(question.id, anchor: .top) }
             }
         }
     }
