@@ -1,0 +1,9 @@
+version: 1
+bundleID: com.example.ChickuuuX
+iconPath: Resources/AppIcon.png
+resources:
+  - Resources/CXLogo.png
+  - Resources/Signature.png
+  - Resources/GoogleSansFlex_24pt-Regular.ttf
+  - Resources/GoogleSansFlex_24pt-Medium.ttf
+  - Resources/GoogleSansFlex_24pt-SemiBold.ttf

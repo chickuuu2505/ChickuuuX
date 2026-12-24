@@ -1,0 +1,67 @@
+export const config = { maxDuration: 60 };
+
+const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.8-flash";
+const NEMOTRON_MODEL = "nvidia/nemotron-3.5-super-vl:free";
+
+export default async function handler(req, res) {
+  const secret = process.env.APP_SECRET;
+  if (req.method !== "POST" || !secret || req.headers["x-app-secret"] !== secret) {
+    return res.status(401).json({ error: "Not allowed. Check the app secret." });
+  }
+  const { model, messages } = req.body || {};
+  if (!Array.isArray(messages) || !messages.length) {
+    return res.status(400).json({ error: "No messages." });
+  }
+
+  const gemini = model !== "nemotron";
+  const upstream = gemini
+    ? await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:streamGenerateContent?alt=sse`,
+        {
+          method: "POST",
+          headers: { "x-goog-api-key": process.env.GEMINI_API_KEY, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: messages.map((m) => ({
+              role: m.role === "assistant" ? "model" : "user",
+              parts: [{ text: m.text }],
+            })),
+          }),
+        }
+      )
+    : await fetch("https://openrouter.ai/api/v1/chat/completions", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: NEMOTRON_MODEL,
+          stream: true,
+          messages: messages.map((m) => ({ role: m.role, content: m.text })),
+        }),
+      });
+
+  if (!upstream.ok) {
+    console.error(upstream.status, await upstream.text());
+    return res.status(upstream.status).json({ error: `The model returned error ${upstream.status}.` });
+  }
+
+  res.writeHead(200, { "Content-Type": "application/x-ndjson", "Cache-Control": "no-cache" });
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for await (const chunk of upstream.body) {
+    buffer += decoder.decode(chunk, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop();
+    for (const line of lines) {
+      if (!line.startsWith("data:")) continue;
+      try {
+        const data = JSON.parse(line.slice(5));
+        const text = gemini
+          ? data.candidates?.[0]?.content?.parts?.filter((p) => !p.thought).map((p) => p.text || "").join("")
+          : data.choices?.[0]?.delta?.content;
+        if (text) res.write(JSON.stringify({ t: text }) + "\n");
+      } catch {
+        // "[DONE]" and keep-alive lines are not JSON.
+      }
+    }
+  }
+  res.end();
+}
