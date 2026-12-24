@@ -4,6 +4,11 @@ const DEEPSEEK_MODEL = process.env.DEEPSEEK_MODEL || "deepseek-flash";
 const RETRYABLE = new Set([429, 500, 502, 503, 504]);
 const MAX_IMAGES = 6;
 
+// Prepended to every DeepSeek request as the system prompt.
+const SYSTEM_PROMPT =
+  "You are ChickuuuX AI. Answer accurately and concisely with minimal tokens. " +
+  "Use clean, scannable formatting (tables, lists, or **bold labels**)—no walls of text or fluff.";
+
 // "show me pictures of…", "images of…", "what does X look like", "X screenshot"
 function wantsImages(text) {
   return /\b(show|send|give|find|get|see|search|look\s+up|pull)\b.{0,40}\b(image|images|picture|pictures|photo|photos|pic|pics|screenshot|screenshots|wallpaper|wallpapers)\b|\b(image|images|picture|pictures|photo|photos|pics|screenshots?|wallpapers?)\s+(of|for)\b|\bwhat\s+does\b.{0,50}\blook\s+like\b|\bwhat\s+do\b.{0,30}\blook\s+like\b|\b\w[\w\s-]{1,40}\b(screenshot|screenshots|wallpaper|wallpapers|ui|interface)\b/i.test(
@@ -104,7 +109,10 @@ export default async function handler(req, res) {
           { type: "deepseek_web_search" },
           { type: "deepseek_read_url" },
         ],
-        messages: messages.map((m) => ({ role: m.role, content: m.text })),
+        messages: [
+          { role: "system", content: SYSTEM_PROMPT },
+          ...messages.map((m) => ({ role: m.role, content: m.text })),
+        ],
       }),
     });
     if (upstream.ok) break;
